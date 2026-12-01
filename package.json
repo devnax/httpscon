@@ -17,15 +17,21 @@
   "author": "Naxrul Ahmed",
   "license": "ISC",
   "dependencies": {
-    "fetrix": "^1.0.0",
-    "xanout": "^1.0.8"
+    "fetrix": "^1.0.1",
+    "fflate": "^0.8.3",
+    "libsodium-wrappers": "^0.8.4",
+    "msgpackr": "^2.1.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "xanout": "^1.0.10"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/react": "^19.3.3",
     "express": "^5.3.0",
     "postcss": "^8.5.34",
     "postcss-load-config": "^6.0.1",
     "typescript": "^7.0.2",
-    "xanix": "^1.1.0"
+    "xanix": "^1.1.5"
   }
 }

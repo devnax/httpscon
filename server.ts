@@ -1,26 +1,39 @@
+import { serve } from "xanix/server";
 import express from "express";
-import router from "./src/server/Router";
+import Router from "./src/server/Router";
 import { toRequest, toResponse } from "xanout/http";
+
 const app = express();
 const port = 3000;
 
-app.get("/", (req, res) => {
-  res.send("Hello, world!");
+const router = new Router("/api", {
+  secret: "your-secret-key-here",
 });
 
-app.use(async (req, res, next) => {
+router.get("/example", () => {
+  return new Response("Example route");
+});
+
+router.post("/example", async () => {
+  const ctx = router.context();
+  const body = await ctx.body();
+  console.log(body);
+
+  return new Response("Example route");
+});
+
+app.use("/api", async (req, res, next) => {
   const response = await router.fetch(toRequest(req));
   if (response instanceof Response) {
-    response.headers.forEach((value, key) => {
-      res.setHeader(key, value);
-    });
-    res.status(response.status);
-    response.text().then((body) => res.send(body));
+    return toResponse(res, response);
   } else {
     next();
   }
 });
-
+app.use(serve);
+app.use(async (req, res, next) => {
+  res.status(404).send("Not Found");
+});
 app.listen(port, () => {
-  console.log(`Server is running at http://localhost:${port}`);
+  console.log(`Server is running on http://localhost:${port}`);
 });
