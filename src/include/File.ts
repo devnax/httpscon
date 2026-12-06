@@ -1,84 +1,121 @@
+import crypto from "./crypto";
+
+export type FileMeta = {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  lastModified: number;
+  chunkSize: number;
+  totalChunks: number;
+};
+
+const KB = 1024;
+const MB = 1024 * KB;
+
+const MIN_CHUNK = 512 * KB;
+const MAX_CHUNK = 10 * MB;
+const TARGET_CHUNKS = 100; // aim for about this many chunks
+const STEP = 256 * KB; // round to a clean size
+
 export function getChunkSize(fileSize: number): number {
-   // fileSize in bytes
-   const MB = 1024 * 1024;
-
-   if (fileSize <= 1 * MB) {
-      // Very small files (<1MB): single small chunk
-      return 64 * 1024; // 64 KB
-   } else if (fileSize <= 10 * MB) {
-      // Small files (1–10MB): medium chunks
-      return 256 * 1024; // 256 KB
-   } else if (fileSize <= 100 * MB) {
-      // Medium files (10–100MB): faster upload, moderate size
-      return 512 * 1024; // 512 KB
-   } else if (fileSize <= 500 * MB) {
-      // Large files (100–500MB): larger chunks to reduce overhead
-      return 1 * MB; // 1 MB
-   } else if (fileSize <= 2 * 1024 * MB) {
-      // Very large files (500MB–2GB): fewer but larger parts
-      return 2 * MB; // 2 MB
-   } else {
-      // Extremely large files (>2GB)
-      return 4 * MB; // 4 MB max chunk size
-   }
+  const ideal = Math.ceil(fileSize / TARGET_CHUNKS);
+  const rounded = Math.ceil(ideal / STEP) * STEP;
+  return Math.min(MAX_CHUNK, Math.max(MIN_CHUNK, rounded));
 }
 
-export const totalChunks = (file: File, chunkSize?: number) => Math.ceil(file.size / (chunkSize || getChunkSize(file.size)));
-
-export async function* chunkFile(file: File, chunkSize?: number) {
-   const fileSize = file.size;
-   chunkSize = chunkSize || getChunkSize(fileSize);
-   let offset = 0;
-
-   while (offset < fileSize) {
-      const chunk = file.slice(offset, offset + chunkSize);
-      const buffer = new Uint8Array(await chunk.arrayBuffer());
-      yield { chunk: buffer, chunkIndex: Math.floor(offset / chunkSize) };
-      offset += chunkSize;
-   }
+function getExt(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return ""; // no ext, dotfile, or trailing dot
+  const ext = name
+    .slice(dot + 1)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 16);
+  return ext ? `.${ext}` : "";
 }
 
-export function generateFileId(str: string) {
-   let h1 = 0xdeadbeef ^ str.length
-   let h2 = 0x41c6ce57 ^ str.length
+export async function createFileMeta(
+  file: File,
+  chunkSize?: number,
+): Promise<FileMeta> {
+  chunkSize = chunkSize ?? getChunkSize(file.size);
+  return {
+    id:
+      (await crypto.hash(file.name + file.size + file.lastModified)) +
+      getExt(file.name),
+    name: file.name,
+    size: file.size,
+    type: file.type || "application/octet-stream",
+    lastModified: file.lastModified,
+    chunkSize,
+    totalChunks: totalChunks(file.size, chunkSize),
+  };
+}
+export const totalChunks = (size: number, chunkSize = getChunkSize(size)) =>
+  Math.max(1, Math.ceil(size / chunkSize));
 
-   for (let i = 0; i < str.length; i++) {
-      const ch = str.charCodeAt(i)
-      h1 = Math.imul(h1 ^ ch, 2654435761)
-      h2 = Math.imul(h2 ^ ch, 1597334677)
-   }
+export async function* chunkFile(
+  file: File,
+  chunkSize = getChunkSize(file.size),
+  from = 0,
+) {
+  const total = totalChunks(file.size, chunkSize);
 
-   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507)
-   h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909)
-
-   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507)
-   h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-
-   const hex =
-      (h1 >>> 0).toString(16).padStart(8, "0") +
-      (h2 >>> 0).toString(16).padStart(8, "0") +
-      ((h1 ^ h2) >>> 0).toString(16).padStart(8, "0") +
-      ((h1 + h2) >>> 0).toString(16).padStart(8, "0")
-
-   return hex.slice(0, 32)
+  for (let chunkIndex = from; chunkIndex < total; chunkIndex++) {
+    const start = chunkIndex * chunkSize;
+    const blob = file.slice(start, start + chunkSize);
+    yield {
+      chunk: new Uint8Array(await blob.arrayBuffer()),
+      chunkIndex,
+      total,
+    };
+  }
 }
 
-export async function getFileId(file: File): Promise<string> {
-   let data: any[] = [];
-   if (typeof window !== 'undefined') {
-      data = [
-         navigator.userAgent,
-         navigator.language,
-         screen.width,
-         screen.height,
-         screen.colorDepth,
-         new Date().getTimezoneOffset(),
-         Intl.DateTimeFormat().resolvedOptions().timeZone || ""
-      ]
-   }
+export function createSmoothProgress(
+  total: number,
+  cb: (percent: number) => void,
+) {
+  let confirmed = 0; // bytes of finished chunks
+  let inflight = 0; // size of current chunk
+  let real = 0; // real bytes reported by fetrix for current chunk (if any)
+  let speed = 0; // bytes/ms (EMA)
+  let chunkStart = performance.now();
+  let shown = 0;
+  let last = -1;
 
-   const meta = `${file.name}||${file.size}||${file.lastModified}||${data.join("||")}`
-   const ext = file.name.split('.').pop() || ''
-   const id = generateFileId(meta);
-   return `${id}.${ext}`;
+  const timer = setInterval(() => {
+    let sent = confirmed;
+    if (inflight) {
+      const guess = speed ? speed * (performance.now() - chunkStart) : 0;
+      // never claim more than 95% of the chunk until it really finishes
+      sent += Math.min(inflight * 0.95, Math.max(real, guess));
+    }
+    const target = Math.min(100, (sent / total) * 100);
+    shown += (target - shown) * 0.2; // ease toward target
+    const p = Math.min(100, Math.floor(shown));
+    if (p !== last) cb((last = p));
+  }, 80);
+
+  return {
+    start(bytes: number) {
+      inflight = bytes;
+      real = 0;
+      chunkStart = performance.now();
+    },
+    real(p: number) {
+      real = (inflight * p) / 100;
+    },
+    finish(bytes: number) {
+      const s = bytes / Math.max(1, performance.now() - chunkStart);
+      speed = speed ? speed * 0.6 + s * 0.4 : s;
+      confirmed += bytes;
+      inflight = 0;
+    },
+    stop(ok: boolean) {
+      clearInterval(timer);
+      if (ok) cb(100);
+    },
+  };
 }

@@ -1,4 +1,3 @@
-import Router, { RouterConfig } from "./Router";
+import Router from "./Router";
 
-export type { RouterConfig };
 export default Router;

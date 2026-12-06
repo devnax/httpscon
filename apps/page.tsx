@@ -16,6 +16,17 @@ const page = () => {
       >
         Click me
       </button>
+      <input
+        type="file"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            await router.uploadFile(file, (progress) => {
+              console.log(`Upload progress: ${progress}%`);
+            });
+          }
+        }}
+      />
     </div>
   );
 };
