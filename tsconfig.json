@@ -1,6 +1,10 @@
 {
     "compilerOptions": {
-        "target": "es2021",
+        "target": "ESNext",
+        "module": "ESNext",
+        "types": [
+            "node"
+        ],
         "lib": [
             "dom",
             "dom.iterable",
@@ -12,7 +16,6 @@
         "allowSyntheticDefaultImports": true,
         "strict": true,
         "forceConsistentCasingInFileNames": true,
-        "module": "esnext",
         "moduleResolution": "bundler",
         "resolveJsonModule": true,
         "isolatedModules": true,

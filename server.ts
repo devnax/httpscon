@@ -1,28 +1,33 @@
 import { serve } from "xanix/server";
 import express from "express";
 import fs from "node:fs";
-import Router from "./src/server/Router";
+import { DiskStorage, Router } from "./src/server";
 import { toRequest, toResponse } from "xanout/http";
 import path from "node:path";
 
 const app = express();
 const port = 3000;
 
+const storage = new DiskStorage({
+  dir: path.join(process.cwd(), "uploads"),
+});
+
 const router = new Router("/api", {
-  secret: "your-secret-key-here",
-  file: {
-    upload: (chunk, index, meta) => {
-      const uploadDir = path.join(process.cwd(), "uploads");
-      if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
-      const filePath = path.join(uploadDir, meta.id);
-      fs.appendFileSync(filePath, Buffer.from(chunk));
-    },
-    delete: (id) => {
-      const uploadDir = path.join(process.cwd(), "uploads");
-      const filePath = path.join(uploadDir, id);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    },
-  },
+  // secret: "your-secret-key-here",
+  // file: {
+  //   upload: (chunk, index, meta) => {
+  //     const uploadDir = path.join(process.cwd(), "uploads");
+  //     if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
+  //     const filePath = path.join(uploadDir, meta.id);
+  //     fs.appendFileSync(filePath, Buffer.from(chunk));
+  //   },
+  //   delete: (id) => {
+  //     const uploadDir = path.join(process.cwd(), "uploads");
+  //     const filePath = path.join(uploadDir, id);
+  //     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  //   },
+  // },
+  file: storage.hooks,
 });
 
 router.get("/example", () => {

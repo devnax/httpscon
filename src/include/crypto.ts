@@ -1,26 +1,11 @@
-import sodium from "libsodium-wrappers";
+import sodium, { initSodium } from "./sodium";
 import compresor from "./compress";
 
-/* ================================
-   Types
-================================ */
 export type EncryptInput = string | object | any[];
 
 /* ================================
-   Sodium Init (SAFE & IDP)
-================================ */
-let initPromise: Promise<void> | null = null;
-
-async function init(): Promise<void> {
-  if (!initPromise) {
-    initPromise = sodium.ready.then(() => void 0);
-  }
-  return initPromise;
-}
-
-/* ================================
-   Key Derivation
-   (Stable & deterministic)
+   Key derivation
+   (any secret string -> 32 byte key)
 ================================ */
 function deriveKey(secret: string): Uint8Array {
   return sodium.crypto_generichash(
@@ -31,35 +16,26 @@ function deriveKey(secret: string): Uint8Array {
 }
 
 /* ================================
-   Encrypt (string)
+   Random values
 ================================ */
-async function encrypt(input: EncryptInput, secret: string): Promise<string> {
-  const buf = await encryptBuffer(input, secret);
-  return sodium.to_base64(buf, sodium.base64_variants.URLSAFE_NO_PADDING);
-}
-
-/* ================================
-   Decrypt (string)
-================================ */
-async function decrypt(base64: string, secret: string): Promise<any | null> {
-  await init();
-
-  const box = sodium.from_base64(
-    base64,
+/** Random URL-safe string (default 32 random bytes). Use for session ids and keys. */
+async function randomToken(bytes = 32): Promise<string> {
+  await initSodium();
+  return sodium.to_base64(
+    sodium.randombytes_buf(bytes),
     sodium.base64_variants.URLSAFE_NO_PADDING,
   );
-
-  return decryptBuffer(box, secret);
 }
 
 /* ================================
-   Encrypt (buffer)
+   Encrypt / decrypt (buffer)
+   msgpack -> deflate -> secretbox (XSalsa20-Poly1305)
 ================================ */
 async function encryptBuffer(
   input: EncryptInput,
   secret: string,
 ): Promise<Uint8Array> {
-  await init();
+  await initSodium();
 
   const key = deriveKey(secret);
   const nonce = sodium.randombytes_buf(
@@ -67,7 +43,6 @@ async function encryptBuffer(
   ) as Uint8Array;
 
   const compressed = await compresor.compressBuffer(input);
-
   const cipher = sodium.crypto_secretbox_easy(
     compressed,
     nonce,
@@ -77,43 +52,68 @@ async function encryptBuffer(
   const out = new Uint8Array(nonce.length + cipher.length);
   out.set(nonce);
   out.set(cipher, nonce.length);
-
   return out;
 }
 
-/* ================================
-   Decrypt (buffer)
-================================ */
+/**
+ * Returns null for any failure: wrong key, tampering, truncation, bad payload,
+ * or a decompressed size above maxBytes (default 16MB).
+ */
 async function decryptBuffer(
   box: Uint8Array,
   secret: string,
+  maxBytes?: number,
 ): Promise<any | null> {
-  await init();
+  await initSodium();
 
-  const key = deriveKey(secret);
   const nonceSize = sodium.crypto_secretbox_NONCEBYTES;
+  if (box.length <= nonceSize + sodium.crypto_secretbox_MACBYTES) return null;
 
-  if (box.length <= nonceSize) return null;
-
-  const nonce = box.subarray(0, nonceSize);
-  const cipher = box.subarray(nonceSize);
-
-  const opened = sodium.crypto_secretbox_open_easy(
-    cipher,
-    nonce,
-    key,
-  ) as Uint8Array;
-
-  if (!opened) return null;
-
-  return compresor.decompressBuffer(opened);
+  try {
+    const key = deriveKey(secret);
+    const nonce = box.subarray(0, nonceSize);
+    const cipher = box.subarray(nonceSize);
+    // throws on authentication failure
+    const opened = sodium.crypto_secretbox_open_easy(
+      cipher,
+      nonce,
+      key,
+    ) as Uint8Array;
+    return await compresor.decompressBuffer(opened, maxBytes);
+  } catch {
+    return null;
+  }
 }
 
 /* ================================
-   Hash (URL-safe, short)
+   Encrypt / decrypt (URL-safe string)
+================================ */
+async function encrypt(input: EncryptInput, secret: string): Promise<string> {
+  const buf = await encryptBuffer(input, secret);
+  return sodium.to_base64(buf, sodium.base64_variants.URLSAFE_NO_PADDING);
+}
+
+async function decrypt(
+  base64: string,
+  secret: string,
+  maxBytes?: number,
+): Promise<any | null> {
+  await initSodium();
+
+  let box: Uint8Array;
+  try {
+    box = sodium.from_base64(base64, sodium.base64_variants.URLSAFE_NO_PADDING);
+  } catch {
+    return null;
+  }
+  return decryptBuffer(box, secret, maxBytes);
+}
+
+/* ================================
+   Hash (URL-safe, alphanumeric)
 ================================ */
 async function hash(str: string): Promise<string> {
-  await init();
+  await initSodium();
   const digest = sodium.crypto_generichash(32, sodium.from_string(str), null);
 
   return sodium
@@ -122,96 +122,53 @@ async function hash(str: string): Promise<string> {
 }
 
 /* ================================
-   Canonical JSON
+   Hash of raw bytes (URL-safe base64, 32 bytes of BLAKE2b)
+   Used to bind a file chunk to its request signature.
 ================================ */
-function canonicalJSON(value: any): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-
-  if (Array.isArray(value)) {
-    return JSON.stringify(value.map(canonicalJSON));
-  }
-
-  const keys = Object.keys(value).sort();
-  const obj: any = {};
-
-  for (const k of keys) {
-    obj[k] = value[k];
-  }
-
-  return JSON.stringify(obj);
+async function hashBytes(bytes: Uint8Array): Promise<string> {
+  await initSodium();
+  return sodium.to_base64(
+    sodium.crypto_generichash(32, bytes, null),
+    sodium.base64_variants.URLSAFE_NO_PADDING,
+  );
 }
 
 /* ================================
-   Create Token
+   Tokens
+   The payload is encrypted AND authenticated by secretbox, so no
+   separate MAC is needed. Optional expiry.
 ================================ */
 async function createToken(
   payload: Record<string, any>,
   secret: string,
+  ttlMs?: number,
 ): Promise<string> {
-  await init();
-
-  const key = deriveKey(secret);
-  const json = canonicalJSON(payload);
-
-  const encryptedPayload = await encrypt(payload, secret);
-
-  const mac = sodium.crypto_generichash(32, sodium.from_string(json), key);
-
-  const macBase64 = sodium.to_base64(
-    mac,
-    sodium.base64_variants.URLSAFE_NO_PADDING,
-  );
-
-  return `${encryptedPayload}.${macBase64}`;
+  const body: Record<string, any> = { p: payload };
+  if (ttlMs) body.exp = Date.now() + ttlMs;
+  return encrypt(body, secret);
 }
 
-/* ================================
-   Verify Token
-================================ */
 async function verifyToken(
   token: string,
   secret: string,
 ): Promise<{ valid: boolean; payload?: any }> {
-  await init();
-
-  const parts = token.split(".");
-  if (parts.length !== 2) return { valid: false };
-
-  const [payloadBase64, macBase64] = parts;
-
-  const payload = await decrypt(payloadBase64, secret);
-  if (payload === null) return { valid: false };
-
-  const json = canonicalJSON(payload);
-  const key = deriveKey(secret);
-
-  const expectedMac = sodium.crypto_generichash(
-    32,
-    sodium.from_string(json),
-    key,
-  ) as Uint8Array;
-
-  const mac = sodium.from_base64(
-    macBase64,
-    sodium.base64_variants.URLSAFE_NO_PADDING,
-  );
-
-  if (mac.length !== expectedMac.length || !sodium.memcmp(expectedMac, mac)) {
+  const data = await decrypt(token, secret);
+  if (!data || typeof data !== "object" || !("p" in data))
     return { valid: false };
-  }
-
-  return { valid: true, payload };
+  if (typeof data.exp === "number" && data.exp < Date.now())
+    return { valid: false };
+  return { valid: true, payload: data.p };
 }
 
 const crypto = {
-  init,
+  init: initSodium,
+  randomToken,
   encrypt,
   decrypt,
   encryptBuffer,
   decryptBuffer,
   hash,
+  hashBytes,
   createToken,
   verifyToken,
 };

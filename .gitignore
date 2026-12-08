@@ -1,3 +1,4 @@
-dist
+./dist
 .xanix
 node_modules
+./uploads

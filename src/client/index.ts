@@ -1,3 +1,4 @@
 import Router from "./Router";
 
-export default Router;
+export { Router };
+export * from "./types";
