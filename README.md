@@ -1,5 +1,7 @@
 # httpseal
 
+Website: [httpseal.devnax.com](https://httpseal.devnax.com)
+
 httpseal is an application-layer encrypted HTTP transport for TypeScript. It adds signed and encrypted request bodies, replay protection, sliding sessions, rate limiting, and integrity-checked chunked file uploads on top of a standard HTTP server. A typed browser client and a server Router share the same wire protocol.
 
 > httpseal encrypts and signs **requests**. It does not encrypt **responses** and it does not replace TLS. The session key is delivered in the handshake response, so always deploy over HTTPS.

@@ -1,6 +1,6 @@
 {
   "name": "httpseal",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Encrypted, signed, and compressed HTTP client/server toolkit with chunked file uploads, session management, and pluggable file storage.",
   "keywords": [
     "http",
@@ -18,7 +18,7 @@
     "rate-limit",
     "typescript"
   ],
-  "homepage": "https://github.com/devnax/httpscon#readme",
+  "homepage": "https://httpseal.devnax.com",
   "bugs": {
     "url": "https://github.com/devnax/httpscon/issues"
   },
