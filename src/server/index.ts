@@ -1,7 +1,9 @@
 import Router from "./Router";
-import { MemorySessionStore, Session, SessionStore } from "../include/session";
+import { MemorySessionStore } from "../include/session";
 import { DiskStorage } from "./storage";
 
 export { Router, MemorySessionStore, DiskStorage };
-export type { DiskStorageOptions } from "./storage";
-export type { Session, SessionStore };
+
+export type * from "../include/session";
+export type * from "./types";
+export type * from "./storage";

@@ -4,14 +4,11 @@ import { ACTION_HEADER, FILE_CHUNK_HEADER, FILE_META_HEADER, HANDSHAKE_REQUIRED,
 import { chunkFile, createFileMeta, MAX_CHUNK_SIZE, } from "../include/file";
 import { MemorySessionStore } from "../include/session";
 import { DiskStorage } from "./storage";
-export { MemorySessionStore };
-export { DiskStorage } from "./storage";
 const MB = 1024 * 1024;
 class Router extends HttpRouter {
     config;
     basePath;
     hooks;
-    authorizeFn;
     /** the DiskStorage created for a string `file` option (undefined with custom hooks) */
     storage;
     store;
@@ -29,23 +26,22 @@ class Router extends HttpRouter {
         if (typeof config.file === "string") {
             this.storage = new DiskStorage({ dir: config.file });
             this.hooks = this.storage.hooks;
-            this.authorizeFn = config.authorize ?? this.storage.authorize;
         }
         else {
             this.hooks = config.file;
-            this.authorizeFn = config.authorize;
         }
+        const lim = this.hooks.limits;
         this.store = config.store ?? new MemorySessionStore();
         this.ttl = config.sessionTtl ?? 10 * 60 * 1000;
         this.rate = config.rateLimit ?? { max: 1000, windowMs: 60_000 };
         this.hsLimit = config.handshakeLimit ?? { max: 30, windowMs: 60_000 };
         this.secure = config.secureCookies ?? true;
         this.limits = {
-            maxChunkSize: config.limits?.maxChunkSize ?? MAX_CHUNK_SIZE,
-            maxFileSize: config.limits?.maxFileSize ?? 10 * 1024 * MB,
-            maxTotalChunks: config.limits?.maxTotalChunks ?? 10000,
-            maxBodyBytes: config.limits?.maxBodyBytes ?? 1 * MB,
-            maxDecompressedBytes: config.limits?.maxDecompressedBytes ?? 8 * MB,
+            maxChunkSize: lim?.maxChunkSize ?? MAX_CHUNK_SIZE,
+            maxFileSize: lim?.maxFileSize ?? 10 * 1024 * MB,
+            maxTotalChunks: lim?.maxTotalChunks ?? 10000,
+            maxBodyBytes: lim?.maxBodyBytes ?? 1 * MB,
+            maxDecompressedBytes: lim?.maxDecompressedBytes ?? 8 * MB,
         };
         this.#middleware();
     }
@@ -299,8 +295,8 @@ class Router extends HttpRouter {
         if (Number.isFinite(contentLength) && contentLength > expected) {
             return ctx.error("Chunk too large", 413);
         }
-        if (this.authorizeFn) {
-            const allowed = await this.authorizeFn({
+        if (this.hooks.validate) {
+            const allowed = await this.hooks.validate({
                 action: "upload",
                 id,
                 session,
@@ -331,8 +327,8 @@ class Router extends HttpRouter {
         const id = this.#lastSegment();
         if (!id)
             return ctx.error("Invalid id", 400);
-        if (this.authorizeFn) {
-            const allowed = await this.authorizeFn({
+        if (this.hooks.validate) {
+            const allowed = await this.hooks.validate({
                 action: "delete",
                 id,
                 session,

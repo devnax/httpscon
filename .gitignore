@@ -2,3 +2,4 @@
 .xanix
 node_modules
 ./uploads
+bun.lock

@@ -22,10 +22,10 @@
         "declaration": true,
         "jsx": "react-jsx",
         "outDir": "./dist",
-        "rootDir": "./src",
+        "rootDir": "./src"
     },
     "include": [
-        "src",
+        "src"
     ],
     "exclude": [
         "node_modules",

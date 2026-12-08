@@ -1,5 +1,6 @@
 import { Router as HttpRouter } from "xanout";
 import crypto from "../include/crypto";
+import type { FileHooks, FileLimits } from "./types";
 import {
   ACTION_HEADER,
   FILE_CHUNK_HEADER,
@@ -19,82 +20,14 @@ import {
 } from "../include/file";
 import { MemorySessionStore, Session, SessionStore } from "../include/session";
 import { DiskStorage } from "./storage";
-
-export { MemorySessionStore };
-export { DiskStorage } from "./storage";
-export type { DiskStorageOptions } from "./storage";
-export type { Session, SessionStore, FileMeta };
+import { RouterConfig } from "./types";
 
 const MB = 1024 * 1024;
-
-export type FileHooks = {
-  /** store one chunk. Make it idempotent per (meta.id, index): clients retry. */
-  upload: (
-    chunk: Uint8Array,
-    index: number,
-    meta: FileMeta,
-    session?: Session,
-  ) => void | Promise<void>;
-  delete: (id: string, session?: Session) => void | Promise<void>;
-};
-
-export type RouterConfig = {
-  /**
-   * Where files go.
-   * - a string: a directory path. A DiskStorage is created for it automatically
-   *   (chunks are assembled, sizes verified, owners enforced, stale parts swept).
-   *   It is available as `router.storage`.
-   * - an object: your own upload/delete hooks (S3, database, ...).
-   */
-  file: string | FileHooks;
-
-  /**
-   * Authorization for file actions. Return false to answer 403.
-   * Without it ANY client that can reach the endpoint may upload and delete,
-   * so set it and check session.userId and file ownership.
-   * When `file` is a path and this is not set, the storage's own owner check is used.
-   */
-  authorize?: (info: {
-    action: "upload" | "delete";
-    id: string;
-    session: Session;
-    ctx: any;
-  }) => boolean | Promise<boolean>;
-
-  /** extra gate for session creation (captcha, ...). Return false to answer 403. */
-  onHandshake?: (ctx: any) => boolean | Promise<boolean>;
-
-  /**
-   * Identify the caller for the handshake limiter, e.g. the real client IP from
-   * your proxy: (ctx) => ctx.headers.get("cf-connecting-ip"). Only trust proxy
-   * headers when your proxy sets them. Default: ctx.ip when the framework has it.
-   */
-  clientId?: (ctx: any) => string | null | undefined;
-
-  /** new sessions allowed per client per window (default 30 / minute) */
-  handshakeLimit?: { max: number; windowMs: number };
-
-  store?: SessionStore;
-  /** sliding session lifetime in ms (default 10 minutes) */
-  sessionTtl?: number;
-  /** per-session request budget (default 1000 requests / minute) */
-  rateLimit?: { max: number; windowMs: number };
-  /** set false only for plain-http local development */
-  secureCookies?: boolean;
-  limits?: {
-    maxChunkSize?: number; // bytes, default 10MB
-    maxFileSize?: number; // bytes, default 10GB
-    maxTotalChunks?: number; // default 10000
-    maxBodyBytes?: number; // encrypted request body, default 1MB
-    maxDecompressedBytes?: number; // body after decompression, default 8MB
-  };
-};
 
 class Router extends HttpRouter {
   private config: RouterConfig;
   private basePath: string;
   private hooks: FileHooks;
-  private authorizeFn?: RouterConfig["authorize"];
   /** the DiskStorage created for a string `file` option (undefined with custom hooks) */
   readonly storage?: DiskStorage;
   private store: SessionStore;
@@ -103,7 +36,7 @@ class Router extends HttpRouter {
   private hsLimit: { max: number; windowMs: number };
   private hsBuckets = new Map<string, { start: number; count: number }>();
   private secure: boolean;
-  private limits: Required<NonNullable<RouterConfig["limits"]>>;
+  private limits: Required<FileLimits>;
   private _cookieName: string | null = null;
 
   constructor(basePath: string, config: RouterConfig) {
@@ -114,11 +47,10 @@ class Router extends HttpRouter {
     if (typeof config.file === "string") {
       this.storage = new DiskStorage({ dir: config.file });
       this.hooks = this.storage.hooks;
-      this.authorizeFn = config.authorize ?? this.storage.authorize;
     } else {
       this.hooks = config.file;
-      this.authorizeFn = config.authorize;
     }
+    const lim = this.hooks.limits;
 
     this.store = config.store ?? new MemorySessionStore();
     this.ttl = config.sessionTtl ?? 10 * 60 * 1000;
@@ -126,11 +58,11 @@ class Router extends HttpRouter {
     this.hsLimit = config.handshakeLimit ?? { max: 30, windowMs: 60_000 };
     this.secure = config.secureCookies ?? true;
     this.limits = {
-      maxChunkSize: config.limits?.maxChunkSize ?? MAX_CHUNK_SIZE,
-      maxFileSize: config.limits?.maxFileSize ?? 10 * 1024 * MB,
-      maxTotalChunks: config.limits?.maxTotalChunks ?? 10000,
-      maxBodyBytes: config.limits?.maxBodyBytes ?? 1 * MB,
-      maxDecompressedBytes: config.limits?.maxDecompressedBytes ?? 8 * MB,
+      maxChunkSize: lim?.maxChunkSize ?? MAX_CHUNK_SIZE,
+      maxFileSize: lim?.maxFileSize ?? 10 * 1024 * MB,
+      maxTotalChunks: lim?.maxTotalChunks ?? 10000,
+      maxBodyBytes: lim?.maxBodyBytes ?? 1 * MB,
+      maxDecompressedBytes: lim?.maxDecompressedBytes ?? 8 * MB,
     };
     this.#middleware();
   }
@@ -438,8 +370,8 @@ class Router extends HttpRouter {
       return ctx.error("Chunk too large", 413);
     }
 
-    if (this.authorizeFn) {
-      const allowed = await this.authorizeFn({
+    if (this.hooks.validate) {
+      const allowed = await this.hooks.validate({
         action: "upload",
         id,
         session,
@@ -473,8 +405,8 @@ class Router extends HttpRouter {
     const id = this.#lastSegment();
     if (!id) return ctx.error("Invalid id", 400);
 
-    if (this.authorizeFn) {
-      const allowed = await this.authorizeFn({
+    if (this.hooks.validate) {
+      const allowed = await this.hooks.validate({
         action: "delete",
         id,
         session,
