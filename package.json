@@ -1,19 +1,45 @@
 {
-  "name": "xhrx",
-  "version": "0.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "httpseal",
+  "version": "1.0.0",
+  "description": "Encrypted, signed, and compressed HTTP client/server toolkit with chunked file uploads, session management, and pluggable file storage.",
+  "keywords": [
+    "http",
+    "https",
+    "encryption",
+    "end-to-end",
+    "libsodium",
+    "signed-requests",
+    "replay-protection",
+    "compression",
+    "msgpack",
+    "file-upload",
+    "chunked-upload",
+    "session",
+    "rate-limit",
+    "typescript"
+  ],
+  "homepage": "https://github.com/devnax/httpscon#readme",
+  "bugs": {
+    "url": "https://github.com/devnax/httpscon/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devnax/httpscon.git"
+  },
+  "main": "./dist/server/index.js",
+  "types": "./dist/server/index.d.ts",
   "type": "module",
   "files": [
     "dist",
     "package.json",
     "README.md"
   ],
+  "sideEffects": false,
   "scripts": {
     "dev": "xanix dev",
-    "build": "tsc"
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
   },
-  "keywords": [],
   "author": "Naxrul Ahmed",
   "license": "ISC",
   "dependencies": {
